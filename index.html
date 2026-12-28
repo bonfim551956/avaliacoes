@@ -685,6 +685,10 @@
     <button class="tab-btn" onclick="trocarTab('google')">
       <i class="ti ti-brand-google"></i> Integração
     </button>
+    <button class="tab-btn" onclick="trocarTab('monitor')">
+      <i class="ti ti-activity-heartbeat"></i> Monitor
+      <span class="badge hidden" id="badge-monitor">0</span>
+    </button>
     <button class="tab-btn" onclick="trocarTab('logs')">
       <i class="ti ti-timeline"></i> Logs
       <span class="badge hidden" id="badge-logs">0</span>
@@ -697,6 +701,17 @@
 
   <!-- TAB: DASHBOARD -->
   <div id="tab-dashboard" class="tab-content active">
+    <!-- Banner de alerta (aparece só quando há lojas em alerta) -->
+    <div id="banner-alertas" style="display:none; background: linear-gradient(135deg, #F59A2A 0%, #E08A1E 100%); border-radius: var(--radius); padding: 20px 24px; color: white; margin-bottom: 20px; display: none; align-items: center; gap: 16px; box-shadow: 0 4px 12px rgba(245, 154, 42, 0.18);">
+      <div style="background: rgba(255,255,255,0.22); width: 44px; height: 44px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+        <i class="ti ti-alert-triangle" style="font-size: 24px; color: white;"></i>
+      </div>
+      <div style="flex: 1;">
+        <div style="font-size: 11px; letter-spacing: 1.5px; text-transform: uppercase; opacity: 0.9; font-weight: 600; margin-bottom: 2px;">Lojas precisam de atenção</div>
+        <div id="banner-alertas-texto" style="font-size: 16px; font-weight: 600;"></div>
+      </div>
+      <button onclick="trocarTab('monitor')" style="background: white; color: #D97706; padding: 10px 20px; border-radius: 999px; font-weight: 600; font-size: 13px; border: none; cursor: pointer; white-space: nowrap; font-family: inherit;">Ver detalhes →</button>
+    </div>
     <div class="filters-card">
       <div class="filters-row">
         <span class="filter-label">Período</span>
@@ -1078,6 +1093,36 @@
     </div>
   </div>
 
+  <!-- TAB: MONITOR -->
+  <div id="tab-monitor" class="tab-content">
+    <div class="card" style="margin-bottom: 20px;">
+      <div class="card-header">
+        <h2 class="card-title">
+          <i class="ti ti-activity-heartbeat"></i> Monitor de avaliações por loja
+          <span class="card-subtitle">Alerta automático quando uma loja fica muito tempo sem receber nova avaliação no Google</span>
+        </h2>
+        <button class="btn btn-secondary btn-sm" onclick="carregarMonitor(true)">
+          <i class="ti ti-refresh"></i> Atualizar agora
+        </button>
+      </div>
+      <div id="monitor-lojas-grid" style="padding: 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px;">
+        <div class="loading"><span class="spinner"></span> Carregando monitor...</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">
+          <i class="ti ti-settings"></i> Configurações do monitor
+          <span class="card-subtitle">Ajuste os parâmetros que o sistema usa para emitir os alertas</span>
+        </h2>
+      </div>
+      <div id="monitor-config" style="padding: 20px;">
+        <div class="loading"><span class="spinner"></span> Carregando configurações...</div>
+      </div>
+    </div>
+  </div>
+
 </div>
 
 <div class="toast-container" id="toasts"></div>
@@ -1354,6 +1399,7 @@ function trocarTab(nome) {
   if (nome === 'tratativas') carregarTratativas();
   if (nome === 'consultores') { carregarConsultores(); carregarAmbiguos(); }
   if (nome === 'google') { carregarStatusGoogle(); carregarMapeamento(); carregarLogSync(); }
+  if (nome === 'monitor') carregarMonitor();
   if (nome === 'logs') carregarLogs();
 }
 
@@ -1370,9 +1416,11 @@ function forcarRecarregar() {
     else if (nome === 'tratativas') carregarTratativas();
     else if (nome === 'consultores') { carregarConsultores(); carregarAmbiguos(); }
     else if (nome === 'google') { carregarStatusGoogle(); carregarMapeamento(); carregarLogSync(); }
+    else if (nome === 'monitor') carregarMonitor(true);
     else if (nome === 'logs') carregarLogs();
   }
   atualizarBadges();
+  atualizarBannerAlertas();
   toast('Dados atualizados', 'success');
 }
 
@@ -1456,6 +1504,7 @@ async function carregarDashboard() {
     `).join('') : '<div class="empty"><i class="ti ti-inbox"></i><h3>Nenhuma avaliação no período</h3><p>Ajuste o filtro ou aguarde a próxima sincronização.</p></div>';
     
     atualizarBadges();
+    atualizarBannerAlertas();
   } catch (e) {
     document.getElementById('kpi-dashboard').innerHTML = `<div class="empty"><p>Erro: ${e.message}</p></div>`;
   }
@@ -1474,6 +1523,187 @@ async function atualizarBadges() {
     if (tratN > 0) { bT.textContent = tratN; bT.classList.remove('hidden'); }
     else bT.classList.add('hidden');
   } catch {}
+
+  // Badge do monitor
+  try {
+    const alertas = await sb('alertas_lojas?status=eq.alerta&select=loja_codigo');
+    const bM = document.getElementById('badge-monitor');
+    if (bM) {
+      if (alertas.length > 0) { bM.textContent = alertas.length; bM.classList.remove('hidden'); }
+      else bM.classList.add('hidden');
+    }
+  } catch {}
+}
+
+// =====================================================
+// MONITOR DE AVALIACOES POR LOJA
+// =====================================================
+async function atualizarBannerAlertas() {
+  try {
+    const lojas = await sb('alertas_lojas?status=eq.alerta&select=loja_nome,dias_sem_avaliacao&order=dias_sem_avaliacao.desc');
+    const banner = document.getElementById('banner-alertas');
+    const texto = document.getElementById('banner-alertas-texto');
+    if (!banner || !texto) return;
+
+    if (lojas.length === 0) {
+      banner.style.display = 'none';
+      return;
+    }
+    if (lojas.length === 1) {
+      const l = lojas[0];
+      texto.textContent = `${l.loja_nome} está há ${l.dias_sem_avaliacao} dia${l.dias_sem_avaliacao > 1 ? 's' : ''} sem receber avaliação`;
+    } else {
+      texto.textContent = `${lojas.length} lojas estão há vários dias sem receber avaliação`;
+    }
+    banner.style.display = 'flex';
+  } catch (e) {
+    console.warn('Erro ao carregar banner de alertas:', e);
+  }
+}
+
+async function carregarMonitor(forcarAtualizacao) {
+  const grid = document.getElementById('monitor-lojas-grid');
+  const configDiv = document.getElementById('monitor-config');
+  if (!grid || !configDiv) return;
+
+  try {
+    // Se foi pedido atualizar agora, roda a função SQL primeiro
+    if (forcarAtualizacao) {
+      grid.innerHTML = '<div class="loading"><span class="spinner"></span> Recalculando status das lojas...</div>';
+      await sb('rpc/processar_alertas_lojas', { method: 'POST', body: {} });
+      CACHE.invalidar();
+    }
+
+    const [lojas, config] = await Promise.all([
+      sb('alertas_lojas?select=*&order=status.desc,dias_sem_avaliacao.desc'),
+      sb('alertas_config?select=*&id=eq.1')
+    ]);
+
+    // Grid de lojas
+    grid.innerHTML = lojas.map(l => {
+      const emAlerta = l.status === 'alerta';
+      const cor = emAlerta ? '#F59A2A' : 'var(--teal)';
+      const corFundo = emAlerta ? 'linear-gradient(135deg, #FFF8F1 0%, #FEF3E4 100%)' : 'var(--surface)';
+      const borda = emAlerta ? '#F9C98D' : 'var(--border)';
+      const badge = emAlerta
+        ? `<span style="background: ${cor}; color: white; padding: 4px 10px; border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase;">⚠ Alerta</span>`
+        : `<span style="background: var(--teal-light); color: var(--teal); padding: 4px 10px; border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase;">✓ Em dia</span>`;
+
+      const textoDias = emAlerta
+        ? `dia${l.dias_sem_avaliacao > 1 ? 's' : ''} sem avaliação`
+        : (l.dias_sem_avaliacao === 0 ? 'recebeu avaliação recentemente' : `dia${l.dias_sem_avaliacao > 1 ? 's' : ''} desde a última`);
+
+      const dataFormatada = l.ultima_avaliacao_data
+        ? new Date(l.ultima_avaliacao_data).toLocaleDateString('pt-BR', { day:'2-digit', month:'2-digit' })
+        : '—';
+      const clienteFormatado = l.ultima_avaliacao_cliente ? escapeHtml(l.ultima_avaliacao_cliente) : 'Sem dados';
+
+      return `
+        <div style="background: ${corFundo}; border: 1px solid ${borda}; border-radius: var(--radius); padding: 20px;">
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 16px;">
+            <div>
+              <div style="font-size: 11px; letter-spacing: 1.2px; text-transform: uppercase; color: var(--text-muted); font-weight: 600; margin-bottom: 4px;">Loja</div>
+              <div style="font-size: 20px; font-weight: 700; color: var(--teal-dark);">${escapeHtml(l.loja_nome)}</div>
+            </div>
+            ${badge}
+          </div>
+          <div style="font-size: 48px; line-height: 1; font-weight: 700; color: ${emAlerta ? cor : 'var(--teal-dark)'}; margin-bottom: 4px;">${String(l.dias_sem_avaliacao).padStart(2,'0')}</div>
+          <div style="font-size: 13px; color: var(--text-muted); margin-bottom: 16px;">${textoDias} (sem contar domingos)</div>
+          <div style="border-top: 1px solid rgba(12,63,59,0.08); padding-top: 12px; display: flex; justify-content: space-between; font-size: 12px;">
+            <span style="color: var(--text-muted);">Última avaliação</span>
+            <span style="color: var(--text); font-weight: 600;">${dataFormatada} · ${clienteFormatado}</span>
+          </div>
+        </div>
+      `;
+    }).join('') || '<div class="empty"><i class="ti ti-activity-heartbeat"></i><h3>Sem dados</h3><p>Nenhuma loja ativa encontrada.</p></div>';
+
+    // Card de config
+    const cfg = config[0] || { dias_para_alertar: 2, ignorar_domingos: true, intervalo_verificacao_horas: 6 };
+    configDiv.innerHTML = `
+      <div style="display: flex; flex-direction: column; gap: 4px;">
+        <div style="display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 16px 0; border-bottom: 1px solid var(--border);">
+          <div>
+            <div style="font-size: 15px; font-weight: 600; color: var(--text);">Alertar após X dias sem avaliação</div>
+            <div style="font-size: 13px; color: var(--text-muted); margin-top: 2px;">Quantos dias úteis sem receber avaliação até disparar alerta.</div>
+          </div>
+          <input type="number" id="cfg-dias" value="${cfg.dias_para_alertar}" min="1" max="30" style="background: var(--teal-light); border: 1.5px solid var(--teal); color: var(--teal); padding: 8px 16px; border-radius: var(--radius-sm); font-weight: 700; width: 80px; text-align: center; font-size: 16px; font-family: inherit;">
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 16px 0; border-bottom: 1px solid var(--border);">
+          <div>
+            <div style="font-size: 15px; font-weight: 600; color: var(--text);">Ignorar domingos na contagem</div>
+            <div style="font-size: 13px; color: var(--text-muted); margin-top: 2px;">Domingo não conta como dia útil para o alerta.</div>
+          </div>
+          <label style="position: relative; display: inline-block; width: 48px; height: 28px; cursor: pointer;">
+            <input type="checkbox" id="cfg-dom" ${cfg.ignorar_domingos ? 'checked' : ''} style="opacity: 0; width: 0; height: 0;">
+            <span id="cfg-dom-slider" style="position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background: ${cfg.ignorar_domingos ? 'var(--teal)' : 'var(--border-hover)'}; border-radius: 999px; transition: 0.2s;"></span>
+            <span style="position: absolute; height: 22px; width: 22px; left: ${cfg.ignorar_domingos ? '23px' : '3px'}; bottom: 3px; background: white; border-radius: 50%; transition: 0.2s;" id="cfg-dom-ball"></span>
+          </label>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 16px 0;">
+          <div>
+            <div style="font-size: 15px; font-weight: 600; color: var(--text);">Verificação automática</div>
+            <div style="font-size: 13px; color: var(--text-muted); margin-top: 2px;">O sistema verifica a cada ${cfg.intervalo_verificacao_horas} horas (00h, 06h, 12h, 18h).</div>
+          </div>
+          <span style="background: var(--teal-light); color: var(--teal); padding: 6px 14px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase;">● Ativa</span>
+        </div>
+        <div style="padding-top: 20px; display: flex; gap: 12px; justify-content: flex-end;">
+          <button class="btn btn-primary" onclick="salvarConfigMonitor()"><i class="ti ti-check"></i> Salvar configurações</button>
+        </div>
+      </div>
+    `;
+
+    // Toggle visual
+    const chk = document.getElementById('cfg-dom');
+    if (chk) {
+      chk.addEventListener('change', () => {
+        const slider = document.getElementById('cfg-dom-slider');
+        const ball = document.getElementById('cfg-dom-ball');
+        if (chk.checked) {
+          slider.style.background = 'var(--teal)';
+          ball.style.left = '23px';
+        } else {
+          slider.style.background = 'var(--border-hover)';
+          ball.style.left = '3px';
+        }
+      });
+    }
+
+    atualizarBannerAlertas();
+    atualizarBadges();
+  } catch (e) {
+    grid.innerHTML = `<div class="empty"><p>Erro: ${escapeHtml(e.message)}</p></div>`;
+    configDiv.innerHTML = `<div class="empty"><p>Erro ao carregar configurações</p></div>`;
+  }
+}
+
+async function salvarConfigMonitor() {
+  const dias = parseInt(document.getElementById('cfg-dias').value) || 2;
+  const ignoraDom = document.getElementById('cfg-dom').checked;
+
+  if (dias < 1 || dias > 30) {
+    toast('O limite deve ser entre 1 e 30 dias', 'error');
+    return;
+  }
+
+  try {
+    await sb('alertas_config?id=eq.1', {
+      method: 'PATCH',
+      body: {
+        dias_para_alertar: dias,
+        ignorar_domingos: ignoraDom,
+        atualizado_em: new Date().toISOString(),
+        atualizado_por: (window.__CENTRAL_USUARIO && window.__CENTRAL_USUARIO.email) || 'sistema'
+      },
+      headers: { 'Prefer': 'return=minimal' }
+    });
+    // Reprocessa imediatamente com nova config
+    await sb('rpc/processar_alertas_lojas', { method: 'POST', body: {} });
+    CACHE.invalidar();
+    toast('Configurações salvas e lojas reprocessadas', 'success');
+    await carregarMonitor(false);
+  } catch (e) {
+    toast('Erro ao salvar: ' + e.message, 'error');
+  }
 }
 
 // =====================================================
